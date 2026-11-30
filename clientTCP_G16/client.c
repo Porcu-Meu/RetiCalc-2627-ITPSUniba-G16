@@ -1,72 +1,11 @@
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-
-#ifdef _WIN32
-    #define _WIN32_WINNT 0x0600
-    #include <winsock2.h>
-    #include <ws2tcpip.h>
-    typedef SOCKET socket_t;
-    #define INVALID_SOCK INVALID_SOCKET
-    #define SOCK_ERR SOCKET_ERROR
-    #define CLOSESOCKET(s) closesocket(s)
-#else
-    #include <sys/types.h>
-    #include <sys/socket.h>
-    #include <netinet/in.h>
-    #include <arpa/inet.h>
-    #include <unistd.h>
-    typedef int socket_t;
-    #define INVALID_SOCK (-1)
-    #define SOCK_ERR (-1)
-    #define CLOSESOCKET(s) close(s)
-#endif
+#include "../comune/common.h"
 
 #define BUFFERSIZE 512
 #define IP_MAX_LEN 64
 
-typedef struct _MSG {
-    int n1, n2, n3;
-} MSG;
-
-static void ErrorHandler(const char *errorMessage) {
-    fprintf(stderr, "%s", errorMessage);
-}
-
-static int InitSockets(void) {
-#ifdef _WIN32
-    WSADATA wsaData;
-    if (WSAStartup(MAKEWORD(2, 2), &wsaData) != 0) {
-        ErrorHandler("Errore in WSAStartup().\n");
-        return -1;
-    }
-#endif
-    return 0;
-}
-
-static void CleanupSockets(void) {
-#ifdef _WIN32
-    WSACleanup();
-#endif
-}
-
 static void FlushInputLine(void) {
     int ch;
-    while ((ch = getchar()) != '\n' && ch != EOF) {
-        /* scarta caratteri residui sulla riga */
-    }
-}
-
-static int send_all(socket_t s, const char *buf, int len) {
-    int total = 0;
-    while (total < len) {
-        int n = send(s, buf + total, len - total, 0);
-        if (n == SOCK_ERR || n == 0) {
-            return SOCK_ERR;
-        }
-        total += n;
-    }
-    return total;
+    while ((ch = getchar()) != '\n' && ch != EOF);
 }
 
 static int ReadServerEndpoint(char *ipOut, size_t ipSize, uint16_t *portOut) {
@@ -170,9 +109,9 @@ int main(void) {
         }
 
         MSG outMsg;
-        outMsg.n1 = htonl((uint32_t)n1);
-        outMsg.n2 = htonl((uint32_t)n2);
-        outMsg.n3 = htonl((uint32_t)n3);
+        outMsg.n1 = (int32_t)htonl((uint32_t)n1);
+        outMsg.n2 = (int32_t)htonl((uint32_t)n2);
+        outMsg.n3 = (int32_t)htonl((uint32_t)n3);
 
         if (send_all(Csocket, (const char *)&outMsg, (int)sizeof(outMsg)) == SOCK_ERR) {
             ErrorHandler("Errore nell'invio dei dati.\n");
