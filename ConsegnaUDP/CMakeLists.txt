@@ -14,7 +14,7 @@ find_package(Threads REQUIRED)
 add_executable(clientUDP_G16 clientUDP_G16.c)
 
 # 2. Server UDP multi-client
-add_executable(serverudp serverudp.c)
+add_executable(serverudp serverUDP_G16.c)
 target_link_libraries(serverudp PRIVATE Threads::Threads)
 
 # 3. Mini server DNS
