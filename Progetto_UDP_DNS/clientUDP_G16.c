@@ -1,7 +1,6 @@
 /*
  * clientUDP_G16.c - client UDP
- * Uso: clientUDP_G16 [ip_dns[:porta_dns]]      (default: 127.0.0.1:5300)
- * Il nome dell'host viene risolto ESCLUSIVAMENTE interrogando il server DNS.
+ * Il nome dell'host inserito dall'utente viene risolto con gethostbyname().
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -23,27 +22,12 @@
     #include <arpa/inet.h>
     #include <netdb.h>
     #include <unistd.h>
-    #include <sys/time.h>
 
     typedef int socket_t;
     typedef socklen_t socket_len_t;
     #define CLOSE_SOCKET close
     #define INVALID_SOCK (-1)
 #endif
-
-#define DNS_DEFAULT_PORT 5300
-
-static void imposta_timeout(socket_t s, int ms) {
-#ifdef _WIN32
-    DWORD t = (DWORD) ms;
-    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (const char *) &t, sizeof(t));
-#else
-    struct timeval t;
-    t.tv_sec = ms / 1000;
-    t.tv_usec = (ms % 1000) * 1000;
-    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &t, sizeof(t));
-#endif
-}
 
 // Legge una riga da tastiera
 // Restituisce 1 se va tutto bene, 0 se termina l'input, -1 se troppo lunga
@@ -66,88 +50,7 @@ int leggi_riga(char *buffer, int dimensione) {
     return 1;
 }
 
-// Salta un nome DNS (etichette o puntatore) e restituisce la nuova posizione, -1 se errore
-static int salta_nome(const unsigned char *r, int n, int pos) {
-    while (pos < n) {
-        int c = r[pos];
-        if (c == 0) return pos + 1;
-        if ((c & 0xC0) == 0xC0) return pos + 2;
-        pos += c + 1;
-    }
-    return -1;
-}
-
-// Chiede al server DNS (ip_dns:porta_dns) l'indirizzo IPv4 di "name".
-// Restituisce 0 se ok, -1 in caso di errore.
-static int dns_resolve(const char *name, const char *ip_dns, int porta_dns, struct in_addr *out) {
-    unsigned char q[512], r[512];
-    int len = 12, n, pos, an;
-    struct sockaddr_in dns;
-    socket_t s;
-
-    memset(q, 0, sizeof(q));
-    q[0] = 0x12; q[1] = 0x34;          // ID
-    q[2] = 0x01;                       // RD
-    q[5] = 1;                          // QDCOUNT
-
-    // nome in formato a etichette
-    const char *p = name;
-    while (*p) {
-        const char *dot = strchr(p, '.');
-        int l = dot ? (int) (dot - p) : (int) strlen(p);
-        if (l <= 0 || l > 63 || len + l + 1 > 500) return -1;
-        q[len++] = (unsigned char) l;
-        memcpy(q + len, p, (size_t) l);
-        len += l;
-        p += l;
-        if (*p == '.') p++;
-    }
-    q[len++] = 0;
-    q[len++] = 0; q[len++] = 1;        // TYPE A
-    q[len++] = 0; q[len++] = 1;        // CLASS IN
-
-    memset(&dns, 0, sizeof(dns));
-    dns.sin_family = AF_INET;
-    dns.sin_port = htons((unsigned short) porta_dns);
-    if (inet_pton(AF_INET, ip_dns, &dns.sin_addr) != 1) return -1;
-
-    s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-    if (s == INVALID_SOCK) return -1;
-    imposta_timeout(s, 3000);
-
-    if (sendto(s, (const char *) q, len, 0, (struct sockaddr *) &dns, sizeof(dns)) != len) {
-        CLOSE_SOCKET(s);
-        return -1;
-    }
-    n = (int) recvfrom(s, (char *) r, sizeof(r), 0, NULL, NULL);
-    CLOSE_SOCKET(s);
-
-    if (n < 12 || r[0] != q[0] || r[1] != q[1]) return -1;
-    if (!(r[2] & 0x80) || (r[3] & 0x0F) != 0) return -1;     // non e' una risposta OK
-    an = r[6] << 8 | r[7];
-    if (an < 1) return -1;
-
-    pos = salta_nome(r, n, 12);
-    if (pos < 0) return -1;
-    pos += 4;                                                // QTYPE + QCLASS
-
-    for (int i = 0; i < an; i++) {
-        pos = salta_nome(r, n, pos);
-        if (pos < 0 || pos + 10 > n) return -1;
-        int type = r[pos] << 8 | r[pos + 1];
-        int rdlen = r[pos + 8] << 8 | r[pos + 9];
-        pos += 10;
-        if (pos + rdlen > n) return -1;
-        if (type == 1 && rdlen == 4) {
-            memcpy(out, r + pos, 4);
-            return 0;
-        }
-        pos += rdlen;
-    }
-    return -1;
-}
-
-int main(int argc, char *argv[]) {
+int main(void) {
 
     socket_t sockfd = INVALID_SOCK;
 
@@ -155,32 +58,14 @@ int main(int argc, char *argv[]) {
     char porta[10];
     char buffer[1024];
 
+    struct hostent *remoteHost;
     struct sockaddr_in dest;
     struct in_addr ip;
     int porta_num;
 
-    char dns_ip[64] = "127.0.0.1";
-    int dns_port = DNS_DEFAULT_PORT;
-
     int n;
     int risultato;
     int stato = EXIT_FAILURE;
-
-    // Argomento opzionale: server DNS (ip[:porta])
-    if (argc > 1) {
-        char *due_punti;
-        strncpy(dns_ip, argv[1], sizeof(dns_ip) - 1);
-        dns_ip[sizeof(dns_ip) - 1] = '\0';
-        due_punti = strchr(dns_ip, ':');
-        if (due_punti != NULL) {
-            *due_punti = '\0';
-            dns_port = atoi(due_punti + 1);
-        }
-        if (dns_port <= 0 || dns_port > 65535) {
-            printf("Porta DNS non valida\n");
-            return EXIT_FAILURE;
-        }
-    }
 
 #ifdef _WIN32
 
@@ -189,7 +74,7 @@ int main(int argc, char *argv[]) {
     // Inizializza Winsock su Windows
     if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) {
         printf("Errore inizializzazione Winsock\n");
-        return 1;
+        return EXIT_FAILURE;
     }
 
 #endif
@@ -217,15 +102,18 @@ int main(int argc, char *argv[]) {
     }
 
 
-    // 2. Risolve il nome del server usando solo il server DNS
+    // 2. Risolve il nome del server con gethostbyname()
 
-    if (dns_resolve(host, dns_ip, dns_port, &ip) != 0) {
-        printf("Impossibile risolvere \"%s\" tramite il server DNS %s:%d\n",
-               host, dns_ip, dns_port);
+    remoteHost = gethostbyname(host);
+
+    if (remoteHost == NULL || remoteHost->h_addrtype != AF_INET
+            || remoteHost->h_addr_list[0] == NULL) {
+        printf("Errore nella risoluzione del nome \"%s\"\n", host);
         goto fine;
     }
 
-    printf("DNS %s:%d -> %s = %s\n", dns_ip, dns_port, host, inet_ntoa(ip));
+    memcpy(&ip, remoteHost->h_addr_list[0], sizeof(ip));
+    printf("Risultato di gethostbyname(%s): %s\n", host, inet_ntoa(ip));
 
 
     // 3. Crea la socket UDP
@@ -331,7 +219,7 @@ int main(int argc, char *argv[]) {
 
         for (int i = 0; i < n; i++) {
 
-            if (strchr("AEIOU", buffer[i]) != NULL && buffer[i] != '\0') {
+            if (buffer[i] != '\0' && strchr("AEIOU", buffer[i]) != NULL) {
                 printf("%c ", buffer[i]);
             }
         }
